@@ -1,0 +1,11 @@
+node_modules
+dist
+.git
+.env
+.env.*
+!.env.example
+*.log
+security_spec.md
+firebase-blueprint.json
+firestore.rules
+eslint.config.mjs

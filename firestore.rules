@@ -1,0 +1,144 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp && val == request.time;
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() <= 10 && val.matches('^$|^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isBoardOwner(boardId) {
+      return exists(/databases/$(database)/documents/boards/$(boardId)) &&
+        get(/databases/$(database)/documents/boards/$(boardId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidBoard(data, boardId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'description', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'title', 'description', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id == boardId &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+        data.description is string && data.description.size() <= 240 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data, boardId, taskId) {
+      return data.keys().hasAll([
+          'id', 'boardId', 'ownerId', 'title', 'description',
+          'status', 'priority', 'dueDate', 'category', 'order',
+          'aiReason', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'boardId', 'ownerId', 'title', 'description',
+          'status', 'priority', 'dueDate', 'category', 'order',
+          'aiReason', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == taskId &&
+        isValidId(data.boardId) &&
+        data.boardId == boardId &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.description is string && data.description.size() <= 1000 &&
+        data.status in ['todo', 'in_progress', 'completed'] &&
+        data.priority in ['high', 'medium', 'low'] &&
+        isValidDateString(data.dueDate) &&
+        data.category is string && data.category.size() <= 40 &&
+        data.order is number && data.order >= 0 && data.order <= 100000 &&
+        data.aiReason is string && data.aiReason.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /boards/{boardId} {
+      allow get: if isVerifiedUser() && isValidId(boardId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(boardId) &&
+        isValidBoard(incoming(), boardId) &&
+        isValidTimestamp(incoming().createdAt) &&
+        isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isVerifiedUser() &&
+        isValidId(boardId) &&
+        isValidBoard(incoming(), boardId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        isValidTimestamp(incoming().updatedAt) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'updatedAt']);
+
+      allow delete: if isVerifiedUser() && isValidId(boardId) && existing().ownerId == request.auth.uid;
+
+      match /tasks/{taskId} {
+        allow get: if isVerifiedUser() && isValidId(boardId) && isValidId(taskId) && existing().ownerId == request.auth.uid && isBoardOwner(boardId);
+        allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid && isBoardOwner(boardId);
+
+        allow create: if isVerifiedUser() &&
+          isValidId(boardId) &&
+          isValidId(taskId) &&
+          isValidTask(incoming(), boardId, taskId) &&
+          isValidTimestamp(incoming().createdAt) &&
+          isValidTimestamp(incoming().updatedAt) &&
+          isBoardOwner(boardId);
+
+        allow update: if isVerifiedUser() &&
+          isValidId(boardId) &&
+          isValidId(taskId) &&
+          isValidTask(incoming(), boardId, taskId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().id == existing().id &&
+          incoming().boardId == existing().boardId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidTimestamp(incoming().updatedAt) &&
+          isBoardOwner(boardId) && (
+            // Action: Edit task details
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'priority', 'dueDate', 'category', 'status', 'aiReason', 'updatedAt']) ||
+            // Action: Move column or reorder
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'order', 'updatedAt']) ||
+            // Action: Apply Smart Prioritize sort and reason
+            incoming().diff(existing()).affectedKeys().hasOnly(['order', 'aiReason', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(boardId) && isValidId(taskId) && existing().ownerId == request.auth.uid && isBoardOwner(boardId);
+      }
+    }
+  }
+}

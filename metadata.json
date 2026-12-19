@@ -1,0 +1,6 @@
+{
+  "name": "TaskFlow AI",
+  "description": "Interactive Notion-inspired Kanban project management board with priority tags, due dates, progress tracking, smart urgency sorting, and English/Arabic language switching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

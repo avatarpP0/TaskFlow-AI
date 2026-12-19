@@ -1,11 +1,50 @@
-<div align="center">
+# TaskFlow AI
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+تطبيق إدارة مشاريع بنمط كانبان (Kanban) مستوحى من تصميم Notion، مع دعم كامل للغتين العربية والإنجليزية (RTL / LTR)، شريط متابعة التقدم، وميزة الترتيب الذكي حسب الأولوية وموعد الاستحقاق.
 
-  <h1>Built with AI Studio</h2>
+**صنع بواسطة محمد تامر**
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+---
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## النشر على Vercel
 
-</div>
+المشروع مهيأ بالكامل للنشر على Vercel عبر ملف `vercel.json`.
+
+### الطريقة الأولى: عبر GitHub (موصى بها)
+1. ارفع المشروع إلى مستودع على **GitHub**.
+2. ادخل إلى [Vercel](https://vercel.com/new) واضغط **Import Project** واختر المستودع.
+3. سيتعرف Vercel تلقائيًا على الإعدادات من `vercel.json`:
+   - **Framework Preset:** Vite
+   - **Build Command:** `npm run build`
+   - **Output Directory:** `dist`
+4. اضغط **Deploy**.
+
+### الطريقة الثانية: عبر Vercel CLI
+```bash
+npm install -g vercel
+vercel --prod
+```
+
+### خطوة مهمة لتفعيل تسجيل الدخول بـ Google (Firebase Auth)
+بعد الحصول على رابط الموقع على Vercel (مثل `your-app.vercel.app`):
+1. افتح **Firebase Console** ثم المشروع `verdant-trainer-l8gvj`.
+2. اذهب إلى **Authentication → Settings → Authorized domains**.
+3. اضغط **Add domain** وأضف نطاق Vercel الخاص بك (مثل `your-app.vercel.app`).
+
+> **ملاحظة:** لا يتطلب التطبيق أي متغيرات بيئة سرية للنشر الأساسي؛ إعدادات Firebase العامة موجودة في `firebase-applet-config.json` وتتم حماية البيانات عبر قواعد `firestore.rules`.
+
+---
+
+## التشغيل محليًا
+
+```bash
+npm install
+npm run dev
+```
+
+للتحقق من البناء الإنتاجي:
+
+```bash
+npm run typecheck
+npm run build
+```
