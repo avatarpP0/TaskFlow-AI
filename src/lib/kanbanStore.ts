@@ -13,7 +13,7 @@ import {
   type Unsubscribe,
   onSnapshot,
 } from 'firebase/firestore';
-import type { BoardRecord, TaskDraft, TaskRecord, TaskStatus } from '../types/kanban';
+import type { BoardRecord, Language, TaskDraft, TaskRecord, TaskStatus } from '../types/kanban';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { buildStarterBoards } from './seedData';
 import {
@@ -115,6 +115,24 @@ export async function createCloudBoard(
     return { id, ownerId: uid, title: cleaned.title, description: cleaned.description };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateCloudBoard(
+  boardId: string,
+  title: string,
+  description: string,
+): Promise<void> {
+  const cleaned = sanitizeBoardInput(title, description);
+  const path = `boards/${boardId}`;
+  try {
+    await updateDoc(doc(db, 'boards', boardId), {
+      title: cleaned.title,
+      description: cleaned.description,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -236,8 +254,8 @@ export async function deleteCloudTask(boardId: string, taskId: string): Promise<
   }
 }
 
-export async function seedCloudStarterBoard(uid: string): Promise<string> {
-  const { boards, tasks } = buildStarterBoards(uid);
+export async function seedCloudStarterBoard(uid: string, lang: Language = 'en'): Promise<string> {
+  const { boards, tasks } = buildStarterBoards(uid, lang);
   const firstBoard = boards[0];
   const boardTasks = tasks.filter((t) => t.boardId === firstBoard.id).slice(0, 8);
   const safeBoardId = generateSafeId('board');

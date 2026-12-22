@@ -85,6 +85,11 @@ export interface Translations {
   reasonNoDate: string;
   taskCount: (count: number) => string;
   boardSummary: (todo: number, progress: number, done: number) => string;
+  markComplete: string;
+  reopenTask: string;
+  quickAddPlaceholder: string;
+  moreOptions: string;
+  renameBoard: string;
 }
 
 const en: Translations = {
@@ -181,6 +186,11 @@ const en: Translations = {
   reasonNoDate: 'No deadline set',
   taskCount: (count) => `${count}`,
   boardSummary: (todo, progress, done) => `${todo} to do · ${progress} in progress · ${done} completed`,
+  markComplete: 'Mark task complete',
+  reopenTask: 'Move task back to To Do',
+  quickAddPlaceholder: 'Write a task title and press Enter...',
+  moreOptions: 'Full options',
+  renameBoard: 'Click to rename board',
 };
 
 const ar: Translations = {
@@ -277,6 +287,11 @@ const ar: Translations = {
   reasonNoDate: 'بدون موعد محدد',
   taskCount: (count) => `${count}`,
   boardSummary: (todo, progress, done) => `${todo} قيد الانتظار · ${progress} قيد التنفيذ · ${done} مكتملة`,
+  markComplete: 'تحديد المهمة كمكتملة',
+  reopenTask: 'إعادة المهمة إلى قيد الانتظار',
+  quickAddPlaceholder: 'اكتب عنوان المهمة واضغط Enter...',
+  moreOptions: 'خيارات كاملة',
+  renameBoard: 'اضغط لتعديل اسم اللوحة',
 };
 
 export function getTranslations(lang: Language): Translations {

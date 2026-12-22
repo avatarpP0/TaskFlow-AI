@@ -12,14 +12,17 @@ import type {
   Language,
   PriorityFilter,
   TaskDraft,
-  TaskPriority,
   TaskRecord,
   TaskStatus,
 } from './types/kanban';
 import { getTranslations } from './lib/i18n';
 import { getDaysUntilDue, smartPrioritizeTasks } from './lib/prioritize';
-import { buildStarterBoards } from './lib/seedData';
-import { clampOrder, generateSafeId } from './lib/validation';
+import {
+  buildStarterBoards,
+  localizeBoardIfStarter,
+  localizeTaskIfStarter,
+} from './lib/seedData';
+import { clampOrder, generateSafeId, sanitizeBoardInput, SCHEMA_LIMITS } from './lib/validation';
 import { signInWithGoogle, signOutUser } from './lib/firebase';
 import {
   applyCloudPrioritizeBatch,
@@ -31,6 +34,7 @@ import {
   seedCloudStarterBoard,
   subscribeBoards,
   subscribeTasks,
+  updateCloudBoard,
   updateCloudTaskDetails,
 } from './lib/kanbanStore';
 import { useFirebaseAuth } from './components/FirebaseProvider';
@@ -56,7 +60,7 @@ function readInitialLang(): Language {
   }
 }
 
-function readLocalWorkspace(): { boards: BoardRecord[]; tasks: TaskRecord[] } {
+function readLocalWorkspace(lang: Language): { boards: BoardRecord[]; tasks: TaskRecord[] } {
   try {
     const rawBoards = window.localStorage.getItem(STORAGE_BOARDS_KEY);
     const rawTasks = window.localStorage.getItem(STORAGE_TASKS_KEY);
@@ -70,28 +74,21 @@ function readLocalWorkspace(): { boards: BoardRecord[]; tasks: TaskRecord[] } {
   } catch {
     // Fall back to fresh starter data if storage is unavailable or corrupted
   }
-  return buildStarterBoards('local_user');
+  return buildStarterBoards('local_user', lang);
 }
 
-function TaskFlowWorkspace() {
+function TaskFlowWorkspace({
+  lang,
+  onToggleLanguage,
+}: {
+  lang: Language;
+  onToggleLanguage: () => void;
+}) {
   const { user, authReady } = useFirebaseAuth();
-
-  // Language & RTL state
-  const [lang, setLang] = useState<Language>(readInitialLang);
   const t = useMemo(() => getTranslations(lang), [lang]);
 
-  useEffect(() => {
-    document.documentElement.lang = lang;
-    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
-    try {
-      window.localStorage.setItem(STORAGE_LANG_KEY, lang);
-    } catch {
-      // ignore storage errors
-    }
-  }, [lang]);
-
   // Local state (used seamlessly before sign-in)
-  const initialLocal = useMemo(() => readLocalWorkspace(), []);
+  const initialLocal = useMemo(() => readLocalWorkspace(lang), []); // eslint-disable-line react-hooks/exhaustive-deps
   const [localBoards, setLocalBoards] = useState<BoardRecord[]>(initialLocal.boards);
   const [localTasks, setLocalTasks] = useState<TaskRecord[]>(initialLocal.tasks);
 
@@ -101,7 +98,11 @@ function TaskFlowWorkspace() {
   const [cloudLoading, setCloudLoading] = useState(false);
 
   const isCloudMode = Boolean(user);
-  const boards = isCloudMode ? cloudBoards : localBoards;
+  const rawBoards = isCloudMode ? cloudBoards : localBoards;
+  const boards = useMemo(
+    () => rawBoards.map((b) => localizeBoardIfStarter(b, lang)),
+    [rawBoards, lang],
+  );
 
   const [activeBoardId, setActiveBoardId] = useState<string | null>(
     initialLocal.boards[0]?.id ?? null,
@@ -110,6 +111,11 @@ function TaskFlowWorkspace() {
   const [quickView, setQuickView] = useState<QuickView>('all');
   const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Inline board title rename state
+  const [editingBoardTitle, setEditingBoardTitle] = useState(false);
+  const [boardTitleDraft, setBoardTitleDraft] = useState('');
 
   // Modals & drawers
   const [createTaskOpen, setCreateTaskOpen] = useState(false);
@@ -183,6 +189,7 @@ function TaskFlowWorkspace() {
     setAiBanner(null);
     setAiRanks({});
     setHighlightAiIds(new Set());
+    setEditingBoardTitle(false);
   }, [activeBoardId, isCloudMode]);
 
   useEffect(() => {
@@ -193,6 +200,32 @@ function TaskFlowWorkspace() {
     };
   }, []);
 
+  // Keyboard shortcuts: '/' focuses search, 'n' opens New Task when outside form inputs
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (createTaskOpen || editingTask || createBoardOpen) return;
+
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key.toLowerCase() === 'n' && activeBoardId) {
+        e.preventDefault();
+        setCreateTaskStatus('todo');
+        setCreateTaskOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [createTaskOpen, editingTask, createBoardOpen, activeBoardId]);
+
   const activeBoard = useMemo(
     () => boards.find((b) => b.id === activeBoardId) ?? null,
     [boards, activeBoardId],
@@ -200,13 +233,13 @@ function TaskFlowWorkspace() {
 
   const boardTasks = useMemo(() => {
     if (!activeBoardId) return [];
-    if (isCloudMode) {
-      return [...cloudTasks].sort((a, b) => a.order - b.order);
-    }
-    return localTasks
-      .filter((task) => task.boardId === activeBoardId)
+    const base = isCloudMode
+      ? [...cloudTasks]
+      : localTasks.filter((task) => task.boardId === activeBoardId);
+    return base
+      .map((task) => localizeTaskIfStarter(task, lang))
       .sort((a, b) => a.order - b.order);
-  }, [isCloudMode, cloudTasks, localTasks, activeBoardId]);
+  }, [isCloudMode, cloudTasks, localTasks, activeBoardId, lang]);
 
   // Filtered tasks
   const filteredTasks = useMemo(() => {
@@ -245,10 +278,6 @@ function TaskFlowWorkspace() {
   }, [boardTasks]);
 
   // Handlers
-  const handleToggleLanguage = () => {
-    setLang((prev) => (prev === 'en' ? 'ar' : 'en'));
-  };
-
   const handleSignIn = async () => {
     try {
       await signInWithGoogle();
@@ -278,6 +307,21 @@ function TaskFlowWorkspace() {
     }
   };
 
+  const handleCommitBoardRename = async () => {
+    setEditingBoardTitle(false);
+    if (!activeBoard) return;
+    const cleaned = sanitizeBoardInput(boardTitleDraft, activeBoard.description);
+    if (cleaned.errorKey || cleaned.title === activeBoard.title) return;
+
+    if (isCloudMode && uid) {
+      await updateCloudBoard(activeBoard.id, cleaned.title, activeBoard.description);
+    } else {
+      setLocalBoards((prev) =>
+        prev.map((b) => (b.id === activeBoard.id ? { ...b, title: cleaned.title } : b)),
+      );
+    }
+  };
+
   const handleDeleteBoard = async (boardId: string) => {
     if (isCloudMode && uid) {
       await deleteCloudBoard(uid, boardId);
@@ -289,10 +333,10 @@ function TaskFlowWorkspace() {
 
   const handleSeedStarterBoard = async () => {
     if (isCloudMode && uid) {
-      const id = await seedCloudStarterBoard(uid);
+      const id = await seedCloudStarterBoard(uid, lang);
       setActiveBoardId(id);
     } else {
-      const fresh = buildStarterBoards('local_user');
+      const fresh = buildStarterBoards('local_user', lang);
       setLocalBoards(fresh.boards);
       setLocalTasks(fresh.tasks);
       setActiveBoardId(fresh.boards[0]?.id ?? null);
@@ -414,7 +458,12 @@ function TaskFlowWorkspace() {
         await applyCloudPrioritizeBatch(activeBoardId, result.updatedTasks, result.changedIds);
       } else {
         const updatedMap = new Map(result.updatedTasks.map((x) => [x.id, x]));
-        setLocalTasks((prev) => prev.map((task) => updatedMap.get(task.id) ?? task));
+        setLocalTasks((prev) =>
+          prev.map((task) => {
+            const updated = updatedMap.get(task.id);
+            return updated ? { ...task, order: updated.order, aiReason: updated.aiReason } : task;
+          }),
+        );
       }
     }
 
@@ -451,7 +500,7 @@ function TaskFlowWorkspace() {
         onNewBoard={() => setCreateBoardOpen(true)}
         onDeleteBoard={handleDeleteBoard}
         onSelectQuickView={(v) => setQuickView(v)}
-        onToggleLanguage={handleToggleLanguage}
+        onToggleLanguage={onToggleLanguage}
         onSignIn={handleSignIn}
         onSignOut={handleSignOut}
       />
@@ -489,7 +538,7 @@ function TaskFlowWorkspace() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={handleToggleLanguage}
+              onClick={onToggleLanguage}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12.5px] font-medium text-[#5C5C57] border border-[#E5E5E0] bg-white hover:bg-[#F7F7F5] hover:text-[#1F1F1E] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Globe className="w-3.5 h-3.5 shrink-0" />
@@ -566,10 +615,33 @@ function TaskFlowWorkspace() {
               {/* Board Header & Overall Completion Progress Bar */}
               <section className="pb-5 border-b border-[#EFEFEB]">
                 <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-                  <div className="min-w-0">
-                    <h1 className="text-[24px] font-semibold tracking-tight text-[#1F1F1E] truncate">
-                      {activeBoard.title}
-                    </h1>
+                  <div className="min-w-0 flex-1">
+                    {editingBoardTitle ? (
+                      <input
+                        type="text"
+                        autoFocus
+                        maxLength={SCHEMA_LIMITS.BOARD_TITLE_MAX}
+                        value={boardTitleDraft}
+                        onChange={(e) => setBoardTitleDraft(e.target.value)}
+                        onBlur={handleCommitBoardRename}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void handleCommitBoardRename();
+                          if (e.key === 'Escape') setEditingBoardTitle(false);
+                        }}
+                        className="w-full max-w-xl text-[24px] font-semibold tracking-tight text-[#1F1F1E] bg-[#F7F7F5] border border-[#3355D4] rounded-md px-2 py-0.5 focus:outline-none"
+                      />
+                    ) : (
+                      <h1
+                        onClick={() => {
+                          setBoardTitleDraft(activeBoard.title);
+                          setEditingBoardTitle(true);
+                        }}
+                        title={t.renameBoard}
+                        className="text-[24px] font-semibold tracking-tight text-[#1F1F1E] truncate cursor-text hover:opacity-80 transition-opacity"
+                      >
+                        {activeBoard.title}
+                      </h1>
+                    )}
                     {activeBoard.description && (
                       <p className="mt-1 text-[13.5px] text-[#5C5C57] max-w-2xl">
                         {activeBoard.description}
@@ -657,6 +729,7 @@ function TaskFlowWorkspace() {
                     }`}
                   />
                   <input
+                    ref={searchInputRef}
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
@@ -697,6 +770,7 @@ function TaskFlowWorkspace() {
                     highlightAiIds={highlightAiIds}
                     draggingTaskId={draggingTaskId}
                     onQuickAdd={handleOpenQuickAdd}
+                    onInlineCreate={handleCreateTask}
                     onOpenTask={(task) => setEditingTask(task)}
                     onMoveTask={handleMoveTask}
                     onDeleteTask={handleDeleteTask}
@@ -748,9 +822,30 @@ function TaskFlowWorkspace() {
 }
 
 export default function App() {
+  const [lang, setLang] = useState<Language>(readInitialLang);
+  const t = useMemo(() => getTranslations(lang), [lang]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    try {
+      window.localStorage.setItem(STORAGE_LANG_KEY, lang);
+    } catch {
+      // ignore storage errors
+    }
+  }, [lang]);
+
+  const handleToggleLanguage = () => {
+    setLang((prev) => (prev === 'en' ? 'ar' : 'en'));
+  };
+
   return (
-    <ErrorBoundary>
-      <TaskFlowWorkspace />
+    <ErrorBoundary
+      title={t.errorBoundaryTitle}
+      body={t.errorBoundaryBody}
+      retryLabel={t.retry}
+    >
+      <TaskFlowWorkspace lang={lang} onToggleLanguage={handleToggleLanguage} />
     </ErrorBoundary>
   );
 }

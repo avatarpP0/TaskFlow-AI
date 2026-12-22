@@ -1,8 +1,8 @@
-import { ArrowLeft, ArrowRight, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Trash2 } from 'lucide-react';
 import type { DragEvent } from 'react';
 import type { Language, TaskPriority, TaskRecord, TaskStatus } from '../types/kanban';
 import type { Translations } from '../lib/i18n';
-import { formatDueDateLabel } from '../lib/prioritize';
+import { computeUrgency, formatDueDateLabel } from '../lib/prioritize';
 
 interface TaskCardProps {
   task: TaskRecord;
@@ -46,6 +46,15 @@ export function TaskCard({
   const isCompleted = task.status === 'completed';
   const isRtl = lang === 'ar';
 
+  const liveReason =
+    !isCompleted && (aiRank !== undefined || task.aiReason)
+      ? computeUrgency(task, lang).reason
+      : '';
+
+  const handleToggleComplete = () => {
+    onMove(task.id, isCompleted ? 'todo' : 'completed');
+  };
+
   return (
     <div
       draggable
@@ -67,40 +76,61 @@ export function TaskCard({
         isDragging ? 'opacity-40 scale-[0.98]' : 'opacity-100',
       ].join(' ')}
     >
-      {/* Optional quiet urgency line after AI Smart Prioritize */}
-      {(aiRank !== undefined || task.aiReason) && !isCompleted && (
+      {/* Quiet urgency line after AI Smart Prioritize (live-localized to active language) */}
+      {(aiRank !== undefined || liveReason) && !isCompleted && (
         <div className="flex items-center gap-1.5 text-[11px] leading-snug text-[#3355D4] mb-1.5 font-medium truncate">
           {aiRank !== undefined && (
             <span className="font-mono tabular-nums shrink-0">{t.aiBadgeLabel(aiRank)}</span>
           )}
-          {aiRank !== undefined && task.aiReason && (
+          {aiRank !== undefined && liveReason && (
             <span aria-hidden="true" className="text-[#9AA8E3]">
               ·
             </span>
           )}
-          {task.aiReason && <span className="truncate">{task.aiReason}</span>}
+          {liveReason && <span className="truncate">{liveReason}</span>}
         </div>
       )}
 
-      {/* Task Title */}
-      <h3
-        className={[
-          'text-[14px] font-medium leading-[1.4] break-words',
-          isCompleted ? 'text-[#787872] line-through decoration-[#B8B8B0]' : 'text-[#1F1F1E]',
-        ].join(' ')}
-      >
-        {task.title}
-      </h3>
+      {/* Title row with crisp 1-click completion checkbox */}
+      <div className="flex items-start gap-2.5">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleToggleComplete();
+          }}
+          aria-label={isCompleted ? t.reopenTask : t.markComplete}
+          title={isCompleted ? t.reopenTask : t.markComplete}
+          className={[
+            'mt-0.5 inline-flex items-center justify-center w-[18px] h-[18px] rounded-full border shrink-0 transition-colors cursor-pointer',
+            isCompleted
+              ? 'bg-[#15803D] border-[#15803D] text-white'
+              : 'border-[#C9C9C1] text-transparent hover:border-[#3355D4] hover:text-[#3355D4]/50',
+          ].join(' ')}
+        >
+          <Check className="w-3 h-3 stroke-[2.75]" />
+        </button>
 
-      {/* Optional compact note preview */}
-      {task.description && (
-        <p className="mt-1 text-[12.5px] leading-[1.45] text-[#5C5C57] line-clamp-2 break-words">
-          {task.description}
-        </p>
-      )}
+        <div className="min-w-0 flex-1">
+          <h3
+            className={[
+              'text-[14px] font-medium leading-[1.4] break-words',
+              isCompleted ? 'text-[#787872] line-through decoration-[#B8B8B0]' : 'text-[#1F1F1E]',
+            ].join(' ')}
+          >
+            {task.title}
+          </h3>
+
+          {task.description && (
+            <p className="mt-1 text-[12.5px] leading-[1.45] text-[#5C5C57] line-clamp-2 break-words">
+              {task.description}
+            </p>
+          )}
+        </div>
+      </div>
 
       {/* Unboxed inline metadata row (zero-pill discipline) */}
-      <div className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-[#5C5C57]">
+      <div className="mt-3 ps-[28px] flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-[#5C5C57]">
         <span className={PRIORITY_TEXT_CLASS[task.priority]}>{t.priorities[task.priority]}</span>
         <span aria-hidden="true" className="text-[#C5C5BD]">
           ·

@@ -1,7 +1,8 @@
-import { Plus } from 'lucide-react';
-import { useState, type DragEvent } from 'react';
-import type { Language, TaskRecord, TaskStatus } from '../types/kanban';
+import { Plus, SlidersHorizontal, X } from 'lucide-react';
+import { useState, type DragEvent, type FormEvent } from 'react';
+import type { Language, TaskDraft, TaskRecord, TaskStatus } from '../types/kanban';
 import type { Translations } from '../lib/i18n';
+import { SCHEMA_LIMITS, sanitizeTaskDraft } from '../lib/validation';
 import { TaskCard } from './TaskCard';
 
 interface KanbanColumnProps {
@@ -14,6 +15,7 @@ interface KanbanColumnProps {
   highlightAiIds: Set<string>;
   draggingTaskId: string | null;
   onQuickAdd: (status: TaskStatus) => void;
+  onInlineCreate: (draft: TaskDraft) => Promise<void> | void;
   onOpenTask: (task: TaskRecord) => void;
   onMoveTask: (taskId: string, nextStatus: TaskStatus) => void;
   onDeleteTask: (taskId: string) => void;
@@ -22,7 +24,7 @@ interface KanbanColumnProps {
   onDropToColumn: (status: TaskStatus) => void;
 }
 
-const COLUMN_ACCENT_DOT_LESS: Record<TaskStatus, string> = {
+const COLUMN_HEADER_COLOR: Record<TaskStatus, string> = {
   todo: 'text-[#5C5C57]',
   in_progress: 'text-[#3355D4]',
   completed: 'text-[#15803D]',
@@ -38,6 +40,7 @@ export function KanbanColumn({
   highlightAiIds,
   draggingTaskId,
   onQuickAdd,
+  onInlineCreate,
   onOpenTask,
   onMoveTask,
   onDeleteTask,
@@ -46,6 +49,9 @@ export function KanbanColumn({
   onDropToColumn,
 }: KanbanColumnProps) {
   const [isDragOver, setIsDragOver] = useState(false);
+  const [addingInline, setAddingInline] = useState(false);
+  const [inlineTitle, setInlineTitle] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const handleDragOver = (e: DragEvent<HTMLElement>) => {
     e.preventDefault();
@@ -65,6 +71,27 @@ export function KanbanColumn({
     onDropToColumn(status);
   };
 
+  const handleInlineSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const cleaned = sanitizeTaskDraft({
+      title: inlineTitle,
+      description: '',
+      status,
+      priority: 'medium',
+      dueDate: '',
+      category: '',
+    });
+    if (cleaned.errorKey) return;
+    setSubmitting(true);
+    try {
+      await onInlineCreate(cleaned.data);
+      setInlineTitle('');
+      setAddingInline(false);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <section
       aria-label={t.columns[status]}
@@ -73,15 +100,13 @@ export function KanbanColumn({
       onDrop={handleDrop}
       className={[
         'flex flex-col rounded-xl p-3 min-h-[380px] transition-colors duration-150',
-        isDragOver
-          ? 'bg-[#EEF1FA] ring-1 ring-[#3355D4]/50'
-          : 'bg-[#F6F6F3]',
+        isDragOver ? 'bg-[#EEF1FA] ring-1 ring-[#3355D4]/50' : 'bg-[#F6F6F3]',
       ].join(' ')}
     >
       {/* Column Header */}
       <div className="flex items-center justify-between gap-2 px-1 pb-3">
         <div className="flex items-center gap-2 min-w-0">
-          <h2 className={`text-[13px] font-semibold truncate ${COLUMN_ACCENT_DOT_LESS[status]}`}>
+          <h2 className={`text-[13px] font-semibold truncate ${COLUMN_HEADER_COLOR[status]}`}>
             {t.columns[status]}
           </h2>
           <span className="font-mono tabular-nums text-[12px] text-[#787872] shrink-0">
@@ -127,15 +152,73 @@ export function KanbanColumn({
         )}
       </div>
 
-      {/* Inline Add Task button */}
-      <button
-        type="button"
-        onClick={() => onQuickAdd(status)}
-        className="mt-3 w-full inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-[13px] font-medium text-[#5C5C57] hover:bg-[#EAEAE5] hover:text-[#1F1F1E] transition-colors cursor-pointer whitespace-nowrap"
-      >
-        <Plus className="w-4 h-4 shrink-0" />
-        <span>{t.addTask}</span>
-      </button>
+      {/* Inline Notion-style Quick Add */}
+      {addingInline ? (
+        <form
+          onSubmit={handleInlineSubmit}
+          className="mt-3 bg-white border border-[#3355D4]/50 rounded-lg p-2.5 space-y-2"
+        >
+          <input
+            type="text"
+            autoFocus
+            maxLength={SCHEMA_LIMITS.TASK_TITLE_MAX}
+            value={inlineTitle}
+            onChange={(e) => setInlineTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setAddingInline(false);
+                setInlineTitle('');
+              }
+            }}
+            placeholder={t.quickAddPlaceholder}
+            className="w-full text-[13.5px] text-[#1F1F1E] bg-transparent placeholder:text-[#9A9A92] focus:outline-none"
+          />
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setAddingInline(false);
+                setInlineTitle('');
+                onQuickAdd(status);
+              }}
+              title={t.moreOptions}
+              className="inline-flex items-center gap-1 text-[11.5px] text-[#5C5C57] hover:text-[#1F1F1E] cursor-pointer whitespace-nowrap"
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>{t.moreOptions}</span>
+            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setAddingInline(false);
+                  setInlineTitle('');
+                }}
+                aria-label={t.cancel}
+                className="inline-flex items-center justify-center w-7 h-7 rounded text-[#5C5C57] hover:bg-[#F2F2EE] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="submit"
+                disabled={submitting || !inlineTitle.trim()}
+                className="px-2.5 py-1 rounded text-[12px] font-medium text-white bg-[#1F1F1E] hover:bg-[#333330] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {t.addTask}
+              </button>
+            </div>
+          </div>
+        </form>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setAddingInline(true)}
+          className="mt-3 w-full inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-[13px] font-medium text-[#5C5C57] hover:bg-[#EAEAE5] hover:text-[#1F1F1E] transition-colors cursor-pointer whitespace-nowrap"
+        >
+          <Plus className="w-4 h-4 shrink-0" />
+          <span>{t.addTask}</span>
+        </button>
+      )}
     </section>
   );
 }
